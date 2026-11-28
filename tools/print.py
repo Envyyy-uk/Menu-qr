@@ -6,10 +6,17 @@
 столі місяцями каже своє. Тому друк збирається з `data/menu.json` тією ж
 командою, що й сторінки, — лишається тільки віднести файл у друкарню.
 
+Рівно один аркуш A4 з двох боків. Лице — міцне й коктейлі, зворот —
+пиво, вино й кальяни: так меню кладеться на стіл, а не гортається.
+Розкладка жорстка, а не самоплинна, бо аркуш має лишатися аркушем, хоч
+би скільки позицій увімкнули в адмінці.
+
 Чим це не сторінка меню:
-  — папір темний, а не кремовий: картка на столі має читатися при свічці;
-  — знижкових цін тут немає зовсім. Надруковане живе довго, а знижка —
-    справа розкладу й кнопки в адмінці; друкуємо тільки повну ціну;
+  — папір темний: картка на столі має читатися при свічці;
+  — знижкових цін немає зовсім. Надруковане живе довго, а знижка — справа
+    розкладу й кнопки в адмінці; друкуємо тільки повну ціну;
+  — драбинки обʼємів немає: дві ціни в рядок, порція і пляшка, а що вони
+    означають — написано над розділом;
   — вимкнені позиції не потрапляють, як і на сайт.
 
 Шрифт зашитий у сторінку байтами з `tools/print-fonts`: друкарня відкриє
@@ -28,19 +35,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MENU = json.loads((ROOT / "data" / "menu.json").read_text(encoding="utf-8"))
-UI = json.loads((ROOT / "data" / "ui.json").read_text(encoding="utf-8"))
 FONTS = ROOT / "tools" / "print-fonts"
 OUT = ROOT / "print"
 
 LANGS = ["ru", "en", "uk"]
 
-# Друкуємо те, що вже відкрите. Меню з позначкою «soon» не збирається й на
-# сайті — на папері йому тим більше нема чого робити.
-MENUS = [m for m in MENU["menus"] if not m.get("soon")]
+# Два боки аркуша. Розділи розписані руками, а не взяті з меню підряд:
+# лице має закінчуватися коктейлями, а не обриватися на середині міцного.
+SHEETS = [
+    ["spirits", "signature", "cocktails"],
+    ["beer-soft", "wine", "hot", "hookah"],
+]
 
-TITLE = {
-    "ru": "Меню", "en": "Menu", "uk": "Меню",
-}
 TAGLINE = {
     "ru": "Кухня, бар и кальяны · Лондон",
     "en": "Kitchen, bar and hookah · London",
@@ -56,6 +62,9 @@ AGE = {
     "en": "Alcohol and tobacco — over-18s only.",
     "uk": "Алкоголь і тютюн — лише повнолітнім.",
 }
+TITLE = {"ru": "Меню", "en": "Menu", "uk": "Меню"}
+PRICES = {"ru": "Цены", "en": "Prices", "uk": "Ціни"}
+BACK = {"ru": "Продолжение", "en": "Continued", "uk": "Продовження"}
 
 
 # --------------------------------------------------------------- дрібниці --
@@ -76,13 +85,9 @@ def money(pence):
     return "£" + f"{pence / 100:.2f}".rstrip("0").rstrip(".")
 
 
-def t(key, lang):
-    entry = UI.get(key, {})
-    return entry.get(lang) or entry.get("en") or key
-
-
-def shown(items):
-    return [i for i in items if i.get("state", "available") != "hidden"]
+def shown(key):
+    return [i for i in MENU["items"]
+            if i["category"] == key and i.get("state", "available") != "hidden"]
 
 
 # ------------------------------------------------------------------ шрифт --
@@ -90,8 +95,7 @@ def font_css():
     """Cormorant Garamond байтами в самій сторінці.
 
     Google віддає окремий файл на кожен субсет; нам треба кирилиця й
-    латиниця, решта (вʼєтнамська, розширення) — зайва вага у файлі, який
-    поїде в друкарню поштою."""
+    латиниця, решта — зайва вага у файлі, який поїде в друкарню поштою."""
     css = (FONTS / "cormorant.css").read_text(encoding="utf-8")
     blocks = re.findall(r"/\* ([a-z-]+) \*/\s*(@font-face \{.*?\})", css, re.S)
     out, cache = [], {}
@@ -107,133 +111,164 @@ def font_css():
     return "\n".join(out)
 
 
-# ---------------------------------------------------------------- позиція --
+# ------------------------------------------------------------------- ціни --
 ML_STEP = re.compile(r"^\d+\s*ml$", re.I)
 
 
-def printed_choices(opt):
-    """Драбинку обʼємів на папері не друкують.
+def price_pair(item, lang):
+    """Дві ціни в рядок: порція і пляшка.
 
-    У барі наливають 50, 100, 150, 200, 250 і 300 мл, і всі шість рядків у
-    кожної пляшки перетворюють меню на прайс-лист. Лишаємо перший крок і
-    пляшку — решту гість спитає в бармена, як і в друкованому меню, де
-    стоїть «£13 | Bottle £230»."""
-    choices = opt.get("choices") or []
-    if opt.get("key") != "size":
-        return choices
-    steps = [c for c in choices if ML_STEP.match(pick(c.get("name"), "en"))]
-    if len(steps) < 3:
-        return choices
-    return [steps[0]] + [c for c in choices if c not in steps]
-
-
-def option_line(opt, lang):
-    """Варіанти одним рядком: «Обʼём: 50 мл £13 · Бутылка £230».
-
-    Ціну пишемо лише там, де вона своя. Варіант без ціни — це вибір, а не
-    доплата, і £ біля нього збивав би з пантелику."""
-    bits = []
-    for choice in printed_choices(opt):
-        name = pick(choice.get("name"), lang)
-        price = choice.get("price_pence")
-        bits.append(f"{e(name)} <b>{e(money(price))}</b>" if price else e(name))
-    label = e(t(opt["label"], lang))
-    extra = (f" +{e(money(opt['add_pence']))}" if opt.get("add_pence") else "")
-    return f'<p class="opt"><span class="opt__k">{label}{extra}:</span> ' \
-           + " · ".join(bits) + "</p>"
+    Драбинку 50→300 мл на папері не друкують: шість рядків у кожної пляшки
+    перетворюють меню на прайс-лист. Лишається перша порція й пляшка, а що
+    саме означають ці два числа — сказано один раз над розділом."""
+    size = next((o for o in item.get("options") or [] if o["key"] == "size"), None)
+    priced = [c for c in (size or {}).get("choices", []) if c.get("price_pence")]
+    if len(priced) < 2:
+        return money(item["price_pence"]), None
+    first, last = priced[0], priced[-1]
+    pair = (pick(first.get("name"), lang), pick(last.get("name"), lang))
+    return f'{money(first["price_pence"])} · {money(last["price_pence"])}', pair
 
 
+def extras(item, lang):
+    """Усе, що не ціна: смаки, стилі, бренди тютюну.
+
+    На сайті в кожного такого рядка є свій золотий підпис — «СМАК:»,
+    «ТЮТЮН:». На папері ці підписи перетворювали аркуш на рябизну, тож
+    тут вони йдуть просто переліком через крапку, як продовження опису."""
+    out = []
+    for opt in item.get("options") or []:
+        if opt["key"] == "size":
+            continue
+        names = [pick(c.get("name"), lang) for c in opt.get("choices") or []]
+        if not names:
+            continue
+        line = " · ".join(names)
+        if opt.get("add_pence"):
+            line += f' +{money(opt["add_pence"])}'
+        out.append(line)
+    return out
+
+
+# ---------------------------------------------------------------- розділи --
 def item_html(item, lang):
-    desc = pick(item.get("desc"), lang)
-    # Хвіст після « · » — примітка на весь розділ: на сайті вона стоїть над
-    # позиціями, і дублювати її в кожній картці ні до чого.
-    desc = desc.split(" · ")[0]
+    price, _ = price_pair(item, lang)
+    desc = pick(item.get("desc"), lang).split(" · ")[0]
 
     out = ['<div class="row">',
-           '<div class="row__head">',
+           '<div class="row__line">',
            f'<span class="row__name">{e(item["name"])}</span>',
            '<span class="row__dots"></span>',
-           f'<span class="row__price">{e(money(item["price_pence"]))}</span>',
+           f'<span class="row__price">{e(price)}</span>',
            "</div>"]
     if desc:
         body, dash, taste = desc.partition(" — ")
-        line = e(body) + (f' <i>— {e(taste)}</i>' if dash else "")
-        out.append(f'<p class="row__desc">{line}</p>')
-    for opt in item.get("options") or []:
-        out.append(option_line(opt, lang))
+        out.append(f'<p class="row__desc">{e(body)}'
+                   + (f" <i>— {e(taste)}</i>" if dash else "") + "</p>")
+    for line in extras(item, lang):
+        out.append(f'<p class="row__more">{e(line)}</p>')
     out.append("</div>")
     return "".join(out)
 
 
-def section_note(items, lang):
-    """Примітка, спільна для всього розділу, — той самий хвіст після « · »."""
+def section_note(key, items, lang):
+    """Рядок під назвою розділу: що означають дві ціни, плюс спільна для
+    всіх позицій примітка з каталогу (мікс до міцного, вибір смаку)."""
+    bits = []
+    for item in items:
+        _, pair = price_pair(item, lang)
+        if pair:
+            # Два числа в рядку без пояснення — загадка. Кажемо просто:
+            # «Цены: 50 мл · бутылка», і далі всі рядки читаються самі.
+            bits.append(f"{PRICES[lang]}: {pair[0].lower()} · {pair[1].lower()}")
+            break
+
     tails = []
     for i in items:
-        desc = pick(i.get("desc"), lang)
-        head, sep, tail = desc.partition(" · ")
+        _, sep, tail = pick(i.get("desc"), lang).partition(" · ")
         tails.append(tail if sep else "")
     tails = [x for x in tails if x]
-    if len(tails) < 2 or any(x != tails[0] for x in tails):
+    # Позиція без примітки не скасовує примітку розділу: наливку й домашню
+    # горілку міксом не розбавляють, а решті шістнадцяти це правило писано.
+    if len(tails) >= 2 and all(x == tails[0] for x in tails):
+        bits.append(tails[0])
+
+    # Правило знижки стоїть біля свого меню, а не одним рядком на аркуші:
+    # у напоїв воно одне, у кальянів інше.
+    menu = next((m for m in MENU["menus"] if key in m["categories"]), None)
+    if menu and key == menu["categories"][0]:
+        rule = pick(((MENU.get("promo") or {}).get("menus") or {})
+                    .get(menu["stem"], {}).get("note"), lang)
+        if rule and menu["stem"] != "bar":
+            bits.append(rule)
+
+    return f'<p class="sec__note">{e("  ·  ".join(bits))}</p>' if bits else ""
+
+
+def section_html(key, lang):
+    items = shown(key)
+    if not items:
         return ""
-    return f'<p class="note">{e(tails[0])}</p>'
+    cat = next(c for c in MENU["categories"] if c["key"] == key)
+    return ('<section class="sec">'
+            f'<h2 class="sec__title">{e(pick(cat["names"], lang))}</h2>'
+            + section_note(key, items, lang)
+            + "".join(item_html(i, lang) for i in items)
+            + "</section>")
 
 
-def damages_html(lang, stem):
+def damages_html(lang):
     block = MENU.get("damages") or {}
-    if stem not in (block.get("menus") or []) or not block.get("items"):
+    if not block.get("items"):
         return ""
     rows = "".join(
-        '<div class="row__head">'
+        '<div class="row__line">'
         f'<span class="row__name">{e(pick(row["name"], lang))}</span>'
         '<span class="row__dots"></span>'
         f'<span class="row__price">{e(money(row["price_pence"]))}</span>'
         "</div>"
         for row in block["items"])
-    return ('<section class="sec sec--damages">'
+    return ('<section class="sec">'
             f'<h2 class="sec__title">{e(pick(block.get("title"), lang))}</h2>'
-            f'<p class="note">{e(pick(block.get("note"), lang))}</p>'
+            f'<p class="sec__note">{e(pick(block.get("note"), lang))}</p>'
             f"{rows}</section>")
 
 
 # ------------------------------------------------------------------ аркуш --
-def menu_html(menu, lang):
-    cats = {c["key"]: c for c in MENU["categories"]}
-    sections = []
-    for key in menu["categories"]:
-        items = shown([i for i in MENU["items"] if i["category"] == key])
-        if not items:
-            continue
-        sections.append(
-            '<section class="sec">'
-            f'<h2 class="sec__title">{e(pick(cats[key]["names"], lang))}</h2>'
-            + section_note(items, lang)
-            + "".join(item_html(i, lang) for i in items)
-            + "</section>")
+def head_html(lang, front):
+    """Лице — повна шапка, зворот — вузька. Зворот не має прикидатися
+    початком: гість уже знає, що це те саме меню."""
+    if front:
+        rule = pick(((MENU.get("promo") or {}).get("menus") or {})
+                    .get("bar", {}).get("note"), lang)
+        return ('<header class="head">'
+                '<div class="rule"></div>'
+                f'<h1 class="head__title">{e(TITLE[lang])}</h1>'
+                f'<p class="head__tag">{e(TAGLINE[lang])}</p>'
+                '<div class="rule"></div>'
+                + (f'<p class="head__rule-note">{e(rule)}</p>' if rule else "")
+                + "</header>")
+    return ('<header class="head head--back">'
+            '<div class="rule"></div>'
+            f'<p class="head__back">{e(BACK[lang])}</p>'
+            "</header>")
 
-    # Кальяни — це дві позиції. Дві колонки на весь аркуш перетворили б їх
-    # на дві самотні плями по краях, тож рідке меню йде однією колонкою
-    # посередині: так порожнеча читається як повітря, а не як недогляд.
-    count = sum(len(shown([i for i in MENU["items"] if i["category"] == k]))
-                for k in menu["categories"])
-    slim = count <= 6
 
-    rule = pick(((MENU.get("promo") or {}).get("menus") or {}).get(menu["stem"], {}).get("note"), lang)
-    return (f'<article class="sheet{" sheet--slim" if slim else ""}">'
-            f'<header class="head">'
-            f'<div class="head__rule"></div>'
-            f'<h1 class="head__title">{e(pick(menu["title"], lang))}</h1>'
-            f'<p class="head__tag">{e(TAGLINE[lang])}</p>'
-            f'<div class="head__rule"></div>'
-            f"</header>"
-            + (f'<p class="promo">{e(rule)}</p>' if rule else "")
-            + f'<div class="cols">{"".join(sections)}</div>'
-            + damages_html(lang, menu["stem"])
+def sheet_html(keys, lang, front):
+    body = "".join(section_html(k, lang) for k in keys)
+    if not front:
+        body += damages_html(lang)
+    return (f'<article class="sheet{"" if front else " sheet--back"}">'
+            + head_html(lang, front)
+            + f'<div class="cols">{body}</div>'
             + f'<footer class="foot"><span>{e(AGE[lang])}</span>'
               f'<span>{e(FINE[lang])}</span></footer>'
             + "</article>")
 
 
 def document(lang):
+    sheets = "".join(sheet_html(keys, lang, n == 0)
+                     for n, keys in enumerate(SHEETS))
     return f"""<!doctype html>
 <html lang="{lang}">
 <head>
@@ -242,18 +277,20 @@ def document(lang):
 <style>
 {font_css()}
 
-/* Темний папір — це не мода: картку читають при свічці, і світлий аркуш у
-   півтемряві світиться плямою. Золото лишилося те саме, що на сайті, щоб
-   меню на столі й меню в телефоні впізнавалися як одне. */
+/* Золото й темінь ті самі, що на сайті: меню на столі й меню в телефоні
+   мають упізнаватися як одне. */
 :root {{
   --ink:   #14110c;
   --paper: #f1e9d8;
-  --muted: #a99c84;
-  --faint: #7d735f;
+  --muted: #a4977f;
+  --faint: #7a7059;
   --gold:  #c6a662;
-  --line:  rgba(198, 166, 98, .34);
+  --line:  rgba(198, 166, 98, .3);
 }}
-@page {{ size: A4 portrait; margin: 15mm 13mm 13mm; }}
+/* Поля нульові, а відступи — всередині аркуша. Інакше смуга полів
+   лишається білою: у друці це ділянка самого паперу, і тло сторінки її не
+   фарбує, хоч як його задавай. */
+@page {{ size: A4 portrait; margin: 0; }}
 * {{ box-sizing: border-box; }}
 html, body {{ margin: 0; padding: 0; }}
 body {{
@@ -264,162 +301,158 @@ body {{
   print-color-adjust: exact;
 }}
 
-/* Висоту аркушу не задаємо: хай колонки самі переливаються зі сторінки на
-   сторінку. Варто поставити min-height — і шапка лишиться на першій
-   сторінці сама, а меню почнеться з другої. */
-.sheet {{ break-after: page; }}
-
-/* Смугу полів тло сторінки не фарбує — ні з body, ні з html: у друці це
-   ділянка самого аркуша. Тому під текст лягає окрема підкладка. Вона
-   fixed, а отже друкується на кожній сторінці, і виступає за поля рівно
-   на їхню ширину — так темне йде під обріз, а текст лишається у полях. */
-.bleed {{
-  position: fixed;
-  top: -15mm; left: -13mm;
-  width: 210mm; height: 297mm;
+/* Кожен бік — рівно один аркуш: свій розмір, свої відступи, своє тло під
+   обріз. Висота точна, тож колонки заливаються в межах боку й нічого не
+   перетікає на третю сторінку. */
+.sheet {{
+  width: 210mm;
+  height: 297mm;
+  padding: 12mm;
   background: var(--ink);
-  z-index: -1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  break-after: page;
 }}
 .sheet:last-child {{ break-after: auto; }}
 
 /* ------------------------------------------------------------ шапка --- */
-.head {{ text-align: center; margin-bottom: 5mm; }}
+.rule {{ height: 1px; background: var(--line); position: relative; }}
 /* Ромб у розриві лінійки — той самий знак, що розділяє блоки на сайті. */
-.head__rule {{
-  height: 1px;
-  background: var(--line);
-  position: relative;
-  margin: 0 6mm;
-}}
-.head__rule::after {{
+.rule::after {{
   content: "";
   position: absolute;
-  left: 50%;
-  top: -2.1px;
+  left: 50%; top: -2.1px;
   width: 5px; height: 5px;
   margin-left: -2.5px;
   background: var(--gold);
   transform: rotate(45deg);
 }}
+.head {{ text-align: center; margin-bottom: 5mm; }}
 .head__title {{
-  margin: 4.5mm 0 1.5mm;
-  font-size: 34pt;
+  margin: 5mm 0 2mm;
+  font-size: 30pt;
   font-weight: 300;
-  letter-spacing: .3em;
+  letter-spacing: .34em;
+  text-indent: .34em;          /* остання літера теж має свій простір */
   text-transform: uppercase;
-  text-indent: .3em;          /* остання літера теж має свій простір */
   line-height: 1;
 }}
 .head__tag {{
-  margin: 0 0 4.5mm;
-  font-size: 10.5pt;
+  margin: 0 0 5mm;
+  font-size: 10pt;
   font-style: italic;
   color: var(--muted);
 }}
-.promo {{
-  margin: 0 0 5mm;
-  padding: 2mm 4mm;
-  border-left: 1.5px solid var(--gold);
-  background: rgba(198, 166, 98, .07);
-  font-size: 9.5pt;
+.head__rule-note {{
+  margin: 3mm 0 0;
+  font-size: 9pt;
   font-style: italic;
-  color: var(--muted);
+  color: var(--gold);
+}}
+.head--back {{ margin-bottom: 5mm; }}
+.head__back {{
+  margin: 2.5mm 0 0;
+  font-size: 8pt;
+  letter-spacing: .3em;
+  text-indent: .3em;
+  text-transform: uppercase;
+  color: var(--faint);
 }}
 
 /* ------------------------------------------------------------ колонки --- */
-/* Дві колонки — не щоб зекономити папір, а щоб рядок лишався коротким:
-   на всю ширину A4 око губить, до якої назви належить ціна. */
+/* Дві колонки — не щоб зекономити папір, а щоб рядок лишався коротким: на
+   всю ширину A4 око губить, до якої назви належить ціна. Волосяна лінія
+   між ними тримає колонки нарізно без зайвої відстані. */
 .cols {{
+  flex: 1 1 auto;
+  min-height: 0;
   column-count: 2;
   column-gap: 9mm;
+  column-rule: 1px solid var(--line);
+  /* Колонки рівняються за висотою: на звороті позицій менше, і залита
+     перша колонка проти напівпорожньої другої читалася б як обрив. */
+  column-fill: balance;
 }}
-/* Усе, що в рідкому меню несе текст, тримається однієї міри: і колонка, і
-   блок за розбите. Інакше табличка за розбите розʼїхалася б на всю ширину
-   під вузькою колонкою кальянів. */
-.sheet--slim .cols {{ column-count: 1; }}
-.sheet--slim .cols,
-.sheet--slim .sec--damages {{ max-width: 118mm; margin-left: auto; margin-right: auto; }}
-/* Розділ через колонку переливається вільно: «Крепкое» вище за колонку, і
-   заборона розриву всередині зганяла б його цілком на наступну сторінку,
-   лишаючи попередню порожньою. Бережемо лише дрібне — заголовок від своїх
-   перших рядків і позицію від самої себе. */
-.sec {{ margin: 0 0 6mm; }}
+.sec {{ margin: 0 0 5mm; }}
 .sec__title {{
-  margin: 0 0 2.5mm;
-  padding-bottom: 1.2mm;
-  border-bottom: 1px solid var(--line);
+  margin: 0 0 1.5mm;
   font-family: Inter, "Helvetica Neue", Arial, sans-serif;
-  font-size: 8pt;
+  font-size: 7.5pt;
   font-weight: 600;
-  letter-spacing: .22em;
+  letter-spacing: .24em;
   text-transform: uppercase;
   color: var(--gold);
   break-after: avoid;
 }}
-.note {{
-  margin: 0 0 2.5mm;
+.sec__note {{
+  margin: 0 0 3mm;
+  padding-top: 1.2mm;
+  border-top: 1px solid var(--line);
   font-size: 8.5pt;
   font-style: italic;
   color: var(--faint);
+  break-after: avoid;
 }}
 
 /* ------------------------------------------------------------ позиція --- */
-.row {{ break-inside: avoid; margin: 0 0 2.6mm; }}
-/* Крапки між назвою та ціною тягне сам рядок: так ціна стоїть у колонці,
+.row {{ break-inside: avoid; margin: 0 0 2.5mm; }}
+/* Крапки між назвою та ціною тягне сам рядок: так ціна стоїть у стовпчику,
    хоч би якою довгою була назва. */
-.row__head {{ display: flex; align-items: baseline; gap: 1.5mm; }}
-.row__name {{ font-size: 12pt; }}
+.row__line {{ display: flex; align-items: last baseline; gap: 2mm; }}
+.row__name {{ font-size: 12.5pt; line-height: 1.15; }}
 .row__dots {{
   flex: 1 1 auto;
-  border-bottom: 1px dotted rgba(198, 166, 98, .4);
-  transform: translateY(-1.2mm);
+  align-self: center;
+  border-bottom: 1px dotted rgba(198, 166, 98, .45);
 }}
-.row__price {{ font-size: 12pt; color: var(--gold); white-space: nowrap; }}
+.row__price {{
+  font-size: 11.5pt;
+  color: var(--gold);
+  white-space: nowrap;
+  font-variant-numeric: lining-nums;
+}}
 .row__desc {{
-  margin: .4mm 0 0;
+  margin: .3mm 0 0;
   font-size: 9pt;
-  line-height: 1.3;
+  line-height: 1.25;
   color: var(--muted);
 }}
 .row__desc i {{ color: var(--faint); }}
-.opt {{
-  margin: .4mm 0 0;
-  font-size: 8.5pt;
-  line-height: 1.3;
-  color: var(--faint);
-}}
-.opt__k {{
-  font-family: Inter, "Helvetica Neue", Arial, sans-serif;
-  font-size: 6.6pt;
-  font-weight: 600;
-  letter-spacing: .12em;
-  text-transform: uppercase;
-  color: var(--gold);
-}}
-.opt b {{ color: var(--muted); font-weight: 400; }}
-
-/* За розбите — наприкінці аркуша й на всю ширину: це не позиція меню, і
-   стояти в колонці поруч із кальянами воно не має. */
-.sec--damages {{
-  margin: 6mm 0 0;
-  padding-top: 3mm;
-  border-top: 1px solid var(--line);
-}}
-
-.foot {{
-  margin-top: 6mm;
-  padding-top: 2.5mm;
-  border-top: 1px solid var(--line);
-  display: flex;
-  justify-content: space-between;
-  gap: 6mm;
+.row__more {{
+  margin: .3mm 0 0;
   font-size: 8pt;
+  line-height: 1.25;
   font-style: italic;
   color: var(--faint);
 }}
+
+/* Підвал стоїть у нижньому полі, а не в потоці: у потоці він зʼїдав
+   останні міліметри другої колонки й зганяв себе самого на третій аркуш.
+   Fixed — отже друкується на обох боках. */
+/* На звороті позицій менше, ніж на лиці, і однаковий крок лишав би третину
+   аркуша порожньою. Тому зворот дихає ширше — це читається задумом, а не
+   обривом, і обидва боки заповнені до підвалу. */
+.sheet--back .sec {{ margin-bottom: 7mm; }}
+.sheet--back .row {{ margin-bottom: 4mm; }}
+.sheet--back .sec__note {{ margin-bottom: 4mm; }}
+
+.foot {{
+  flex: 0 0 auto;
+  margin-top: 4mm;
+  padding-top: 2mm;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  gap: 8mm;
+  font-size: 7pt;
+  font-style: italic;
+  color: var(--faint);
+}}
+.foot span {{ min-width: 0; }}
 </style>
 </head>
-<body><div class="bleed"></div>{"".join(menu_html(m, lang) for m in MENUS)}</body>
+<body>{sheets}</body>
 </html>"""
 
 
