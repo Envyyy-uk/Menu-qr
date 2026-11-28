@@ -4217,6 +4217,37 @@
       ]
     },
     {
+      "key": "peroni",
+      "name": "Peroni",
+      "category": "beer-soft",
+      "station": "bar",
+      "price_pence": 900,
+      "orderable": true,
+      "state": "available",
+      "desc": {
+        "uk": "Італійське світле лагер-пиво",
+        "en": "Italian lager beer",
+        "ru": "Итальянское светлое лагер-пиво"
+      },
+      "ing": [
+        "water",
+        "barley-malt",
+        "maize",
+        "hops"
+      ],
+      "w": [
+        "age-check"
+      ],
+      "alt": [
+        "пероні",
+        "перони",
+        "peroni",
+        "пиво",
+        "настро адзурро",
+        "nastro azzurro"
+      ]
+    },
+    {
       "key": "mocktail",
       "name": "Mocktail",
       "category": "beer-soft",
