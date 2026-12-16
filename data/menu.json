@@ -2634,6 +2634,7 @@
       "category": "spirits",
       "station": "bar",
       "price_pence": 50000,
+      "promo_pence": 50000,
       "orderable": true,
       "state": "available",
       "desc": {
@@ -4884,6 +4885,7 @@
       "category": "wine",
       "station": "bar",
       "price_pence": 13000,
+      "promo_pence": 13000,
       "orderable": true,
       "state": "available",
       "desc": {
@@ -4912,6 +4914,7 @@
       "category": "wine",
       "station": "bar",
       "price_pence": 20000,
+      "promo_pence": 20000,
       "orderable": true,
       "state": "available",
       "desc": {
@@ -4956,6 +4959,7 @@
       "category": "wine",
       "station": "bar",
       "price_pence": 50000,
+      "promo_pence": 50000,
       "orderable": true,
       "state": "available",
       "desc": {
@@ -4976,6 +4980,7 @@
       "category": "wine",
       "station": "bar",
       "price_pence": 35000,
+      "promo_pence": 35000,
       "orderable": true,
       "state": "hidden",
       "desc": {
