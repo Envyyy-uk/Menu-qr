@@ -2629,6 +2629,35 @@
       ]
     },
     {
+      "key": "hennessy-xo",
+      "name": "Hennessy XO",
+      "category": "spirits",
+      "station": "bar",
+      "price_pence": 50000,
+      "orderable": true,
+      "state": "available",
+      "desc": {
+        "uk": "Коньяк XO, лише пляшка",
+        "en": "XO cognac, bottle only",
+        "ru": "Коньяк XO, только бутылка"
+      },
+      "ing": [
+        "grapes",
+        "water"
+      ],
+      "w": [
+        "age-check"
+      ],
+      "alt": [
+        "коньяк",
+        "хеннессі",
+        "хеннесси",
+        "хо",
+        "hennessy xo",
+        "икс о"
+      ]
+    },
+    {
       "key": "disaronno",
       "name": "Disaronno Amaretto",
       "category": "spirits",
